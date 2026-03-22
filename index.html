@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR 數位互動畫板</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            touch-action: none; 
+            background-color: #f0f2f5;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            overflow: hidden;
+        }
+        .canvas-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #drawingCanvas {
+            background-color: white;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            cursor: crosshair;
+            touch-action: none;
+            width: 100%;
+            height: 100%;
+        }
+        
+        .ui-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            padding: 15px 20px 20px 20px;
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            width: 90%;
+            max-width: 480px;
+            z-index: 100;
+            touch-action: none;
+        }
+
+        .drag-handle {
+            width: 100%;
+            height: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: grab;
+            margin-bottom: 5px;
+        }
+        .drag-handle:active { cursor: grabbing; }
+        .drag-handle-bar {
+            width: 50px;
+            height: 5px;
+            background-color: #cbd5e1;
+            border-radius: 10px;
+            transition: background-color 0.2s;
+        }
+
+        .slider-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .slider-group label {
+            width: 20px;
+            font-weight: bold;
+            text-align: center;
+        }
+        input[type=range] {
+            flex-grow: 1;
+            height: 8px;
+            border-radius: 5px;
+            appearance: none;
+            outline: none;
+        }
+        #redSlider { background: linear-gradient(to right, #000, #ff0000); }
+        #greenSlider { background: linear-gradient(to right, #000, #00ff00); }
+        #blueSlider { background: linear-gradient(to right, #000, #0000ff); }
+
+        input[type=range]::-webkit-slider-thumb {
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: white;
+            border: 2px solid #ccc;
+            cursor: pointer;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+
+        .btn {
+            transition: all 0.2s;
+            padding: 8px 10px;
+            border-radius: 10px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            cursor: pointer;
+            border: none;
+            font-size: 0.9rem;
+        }
+        .btn:active { transform: scale(0.95); }
+        .active-mode {
+            outline: 3px solid #3b82f6;
+            outline-offset: 2px;
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.4);
+        }
+        
+        #customModal, #saveModal { transition: opacity 0.3s; }
+        .hidden { display: none !important; }
+        
+        /* 儲存預覽圖片的樣式 */
+        #savedImage {
+            max-width: 100%;
+            max-height: 50vh;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            background-color: white;
+            object-fit: contain;
+        }
+    </style>
+</head>
+<body>
+
+<div class="canvas-container">
+    <canvas id="drawingCanvas"></canvas>
+
+    <!-- UI 面板 -->
+    <div class="ui-panel" id="uiPanel">
+        <div class="drag-handle" id="dragHandle" title="按住拖曳面板">
+            <div class="drag-handle-bar"></div>
+        </div>
+
+        <div class="flex justify-between items-center mb-2">
+            <div id="colorPreview" class="w-10 h-10 rounded-full border-4 border-white shadow-md transition-colors duration-200"></div>
+            <div class="flex gap-2 flex-wrap justify-end" style="width: calc(100% - 3rem);">
+                <button id="brushBtn" class="btn bg-blue-500 text-white active-mode">🎨 畫筆</button>
+                <button id="eraserBtn" class="btn bg-gray-200 text-gray-700">🧽 橡皮擦</button>
+                <button id="clearBtn" class="btn bg-red-100 text-red-600 hover:bg-red-200">🗑️ 清除</button>
+                <button id="saveBtn" class="btn bg-green-500 text-white hover:bg-green-600 shadow-md shadow-green-500/30">💾 儲存</button>
+            </div>
+        </div>
+
+        <div class="space-y-3">
+            <div class="slider-group"><label class="text-red-500">R</label><input type="range" id="redSlider" min="0" max="255" value="0"></div>
+            <div class="slider-group"><label class="text-green-500">G</label><input type="range" id="greenSlider" min="0" max="255" value="255"></div>
+            <div class="slider-group"><label class="text-blue-500">B</label><input type="range" id="blueSlider" min="0" max="255" value="255"></div>
+        </div>
+    </div>
+
+    <!-- 清除確認視窗 -->
+    <div id="customModal" class="hidden absolute top-0 left-0 w-full h-full bg-black/40 backdrop-blur-sm z-[200] flex justify-center items-center">
+        <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-11/12 text-center">
+            <div class="text-4xl mb-3">🧹</div>
+            <h2 class="text-xl font-bold text-gray-800 mb-2">大掃除時間？</h2>
+            <p class="text-gray-500 mb-6">確定要清空畫布上的所有心血嗎？這無法復原喔！</p>
+            <div class="flex justify-center gap-4">
+                <button id="cancelClearBtn" class="px-5 py-2 rounded-lg font-bold bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors">再想想</button>
+                <button id="confirmClearBtn" class="px-5 py-2 rounded-lg font-bold bg-red-500 text-white hover:bg-red-600 transition-colors shadow-lg shadow-red-500/30">確認清除</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 新增：專屬手機相簿存圖視窗 -->
+    <div id="saveModal" class="hidden absolute top-0 left-0 w-full h-full bg-black/80 backdrop-blur-md z-[300] flex justify-center items-center">
+        <div class="flex flex-col items-center w-11/12 max-w-lg">
+            <h2 class="text-2xl font-bold text-white mb-2">🎉 畫作完成囉！</h2>
+            <p class="text-gray-300 mb-6 text-center leading-relaxed">
+                <span class="bg-blue-600 text-white px-2 py-1 rounded text-sm mr-1">手機</span> 請「長按圖片」選擇「儲存影像」加入相簿<br>
+                <span class="bg-gray-600 text-white px-2 py-1 rounded text-sm mr-1 mt-2 inline-block">電腦</span> 請點擊下方「下載檔案」按鈕
+            </p>
+            
+            <!-- 這是真正可以長按儲存的圖片元素 -->
+            <img id="savedImage" src="" alt="我的畫作">
+            
+            <div class="flex justify-center gap-4 mt-6 w-full">
+                <button id="closeSaveModalBtn" class="flex-1 py-3 rounded-xl font-bold bg-gray-700 text-white hover:bg-gray-600 transition-colors">
+                    返回畫布
+                </button>
+                <button id="downloadFileBtn" class="flex-1 py-3 rounded-xl font-bold bg-green-500 text-white hover:bg-green-600 transition-colors shadow-lg shadow-green-500/30">
+                    📥 下載檔案
+                </button>
+            </div>
+        </div>
+    </div>
+    
+</div>
+
+<script>
+    const canvas = document.getElementById('drawingCanvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    
+    // UI 元件
+    const uiPanel = document.getElementById('uiPanel');
+    const dragHandle = document.getElementById('dragHandle');
+    const redSlider = document.getElementById('redSlider');
+    const greenSlider = document.getElementById('greenSlider');
+    const blueSlider = document.getElementById('blueSlider');
+    const colorPreview = document.getElementById('colorPreview');
+    const brushBtn = document.getElementById('brushBtn');
+    const eraserBtn = document.getElementById('eraserBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const saveBtn = document.getElementById('saveBtn'); 
+    
+    const customModal = document.getElementById('customModal');
+    const confirmClearBtn = document.getElementById('confirmClearBtn');
+    const cancelClearBtn = document.getElementById('cancelClearBtn');
+    
+    // 儲存視窗元件
+    const saveModal = document.getElementById('saveModal');
+    const savedImage = document.getElementById('savedImage');
+    const closeSaveModalBtn = document.getElementById('closeSaveModalBtn');
+    const downloadFileBtn = document.getElementById('downloadFileBtn');
+
+    let isDrawing = false;
+    let isEraserMode = false;
+    let brushColor = 'rgb(0, 255, 255)';
+    let brushWidth = 6;
+    let eraserWidth = 40;
+
+    // --- 【面板拖曳功能】 ---
+    let isDraggingPanel = false;
+    let panelDragOffsetX = 0;
+    let panelDragOffsetY = 0;
+
+    function startPanelDrag(e) {
+        if (e.target.tagName.toLowerCase() === 'input' || e.target.tagName.toLowerCase() === 'button') return;
+        isDraggingPanel = true;
+        const clientX = e.clientX || (e.touches ? e.touches[0].clientX : 0);
+        const clientY = e.clientY || (e.touches ? e.touches[0].clientY : 0);
+        
+        const rect = uiPanel.getBoundingClientRect();
+        uiPanel.style.transform = 'none';
+        uiPanel.style.bottom = 'auto';
+        uiPanel.style.left = rect.left + 'px';
+        uiPanel.style.top = rect.top + 'px';
+        
+        panelDragOffsetX = clientX - rect.left;
+        panelDragOffsetY = clientY - rect.top;
+    }
+
+    function dragPanel(e) {
+        if (!isDraggingPanel) return;
+        e.preventDefault();
+        const clientX = e.clientX || (e.touches ? e.touches[0].clientX : 0);
+        const clientY = e.clientY || (e.touches ? e.touches[0].clientY : 0);
+        
+        let newLeft = clientX - panelDragOffsetX;
+        let newTop = clientY - panelDragOffsetY;
+        
+        const maxX = window.innerWidth - uiPanel.offsetWidth;
+        const maxY = window.innerHeight - uiPanel.offsetHeight;
+        
+        newLeft = Math.max(0, Math.min(newLeft, maxX));
+        newTop = Math.max(0, Math.min(newTop, maxY));
+        
+        uiPanel.style.left = newLeft + 'px';
+        uiPanel.style.top = newTop + 'px';
+    }
+
+    function stopPanelDrag() { isDraggingPanel = false; }
+
+    dragHandle.addEventListener('mousedown', startPanelDrag);
+    window.addEventListener('mousemove', dragPanel);
+    window.addEventListener('mouseup', stopPanelDrag);
+    
+    dragHandle.addEventListener('touchstart', startPanelDrag, {passive: false});
+    window.addEventListener('touchmove', dragPanel, {passive: false});
+    window.addEventListener('touchend', stopPanelDrag);
+
+    // --- 【畫布與繪圖邏輯】 ---
+    function resizeCanvas() {
+        const tempCanvas = document.createElement('canvas');
+        const tempCtx = tempCanvas.getContext('2d');
+        tempCanvas.width = canvas.width;
+        tempCanvas.height = canvas.height;
+        if(canvas.width > 0 && canvas.height > 0) tempCtx.drawImage(canvas, 0, 0);
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        if(tempCanvas.width > 0) ctx.drawImage(tempCanvas, 0, 0);
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    function updateColor() {
+        const r = redSlider.value;
+        const g = greenSlider.value;
+        const b = blueSlider.value;
+        brushColor = `rgb(${r}, ${g}, ${b})`;
+        if (!isEraserMode) colorPreview.style.backgroundColor = brushColor;
+    }
+
+    function setBrushMode() {
+        isEraserMode = false;
+        brushBtn.classList.add('active-mode', 'bg-blue-500', 'text-white');
+        brushBtn.classList.remove('bg-gray-200', 'text-gray-700');
+        eraserBtn.classList.remove('active-mode', 'bg-blue-500', 'text-white');
+        eraserBtn.classList.add('bg-gray-200', 'text-gray-700');
+        colorPreview.style.backgroundColor = brushColor;
+    }
+
+    function setEraserMode() {
+        isEraserMode = true;
+        eraserBtn.classList.add('active-mode', 'bg-blue-500', 'text-white');
+        eraserBtn.classList.remove('bg-gray-200', 'text-gray-700');
+        brushBtn.classList.remove('active-mode', 'bg-blue-500', 'text-white');
+        brushBtn.classList.add('bg-gray-200', 'text-gray-700');
+        colorPreview.style.backgroundColor = '#ffffff';
+    }
+
+    function getPointerPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        let clientX = e.clientX;
+        let clientY = e.clientY;
+        if (e.touches && e.touches.length > 0) {
+            clientX = e.touches[0].clientX;
+            clientY = e.touches[0].clientY;
+        }
+        return { x: clientX - rect.left, y: clientY - rect.top };
+    }
+
+    function startDrawing(e) {
+        if (isDraggingPanel || e.target !== canvas) return;
+        isDrawing = true;
+        const pos = getPointerPos(e);
+        ctx.beginPath();
+        ctx.moveTo(pos.x, pos.y);
+        draw(e);
+    }
+
+    function stopDrawing() {
+        isDrawing = false;
+        ctx.beginPath();
+    }
+
+    function draw(e) {
+        if (!isDrawing) return;
+        const pos = getPointerPos(e);
+        ctx.lineWidth = isEraserMode ? eraserWidth : brushWidth;
+        ctx.strokeStyle = isEraserMode ? '#ffffff' : brushColor;
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(pos.x, pos.y);
+    }
+
+    // --- 【全新手機存圖邏輯】 ---
+    saveBtn.addEventListener('click', () => {
+        // 將畫布轉成圖片連結，並顯示在我們特別做的 img 標籤裡
+        const dataURL = canvas.toDataURL('image/png');
+        savedImage.src = dataURL;
+        
+        // 打開超有質感的黑色預覽畫面
+        saveModal.classList.remove('hidden');
+    });
+
+    // 關閉預覽畫面
+    closeSaveModalBtn.addEventListener('click', () => {
+        saveModal.classList.add('hidden');
+    });
+
+    // 電腦版專屬：強迫下載按鈕
+    downloadFileBtn.addEventListener('click', () => {
+        const date = new Date();
+        const timeStr = `${date.getMonth()+1}${date.getDate()}_${date.getHours()}${date.getMinutes()}`;
+        const fileName = `MyDoodle_${timeStr}.png`;
+
+        const link = document.createElement('a');
+        link.download = fileName;
+        link.href = savedImage.src;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    });
+
+    // --- 【事件監聽】 ---
+    redSlider.addEventListener('input', () => { updateColor(); setBrushMode(); });
+    greenSlider.addEventListener('input', () => { updateColor(); setBrushMode(); });
+    blueSlider.addEventListener('input', () => { updateColor(); setBrushMode(); });
+
+    brushBtn.addEventListener('click', setBrushMode);
+    eraserBtn.addEventListener('click', setEraserMode);
+    
+    clearBtn.addEventListener('click', () => customModal.classList.remove('hidden'));
+    cancelClearBtn.addEventListener('click', () => customModal.classList.add('hidden'));
+    confirmClearBtn.addEventListener('click', () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        customModal.classList.add('hidden');
+    });
+
+    canvas.addEventListener('mousedown', startDrawing);
+    window.addEventListener('mousemove', draw);
+    window.addEventListener('mouseup', stopDrawing);
+    
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); startDrawing(e); }, {passive: false});
+    canvas.addEventListener('touchmove', (e) => { e.preventDefault(); draw(e); }, {passive: false});
+    canvas.addEventListener('touchend', stopDrawing);
+    canvas.addEventListener('touchcancel', stopDrawing);
+
+    updateColor();
+</script>
+
+</body>
+</html>
